@@ -63,10 +63,10 @@ LOCAL_LLM_BASE_URL = os.environ.get("LLM_BASE_URL", "http://localhost:8000/v1")
 # (DeepSeek, OpenAI itself, Groq, Together, etc. -- anything speaking the
 # /v1/chat/completions wire format). Settable in .env, and overridable per
 # session via room metadata, which is how the web UI's picker takes effect.
-DEFAULT_LLM_PROVIDER = os.environ.get("LLM_PROVIDER", "local")  # "local" | "api" | "hermes"
-DEFAULT_API_BASE_URL = os.environ.get("API_BASE_URL", "https://api.deepseek.com/v1")
+DEFAULT_LLM_PROVIDER = os.environ.get("LLM_PROVIDER", "api")  # "local" | "api" | "hermes"
+DEFAULT_API_BASE_URL = os.environ.get("API_BASE_URL", "https://api.novita.ai/openai")
 DEFAULT_API_KEY = os.environ.get("API_KEY", "")
-DEFAULT_API_MODEL = os.environ.get("API_MODEL", "deepseek-chat")
+DEFAULT_API_MODEL = os.environ.get("API_MODEL", "deepseek/deepseek-v4-flash")
 
 # Hermes Agent CLI (Nous Research's autonomous agent, already installed on
 # this host) as a third, opt-in provider: replaces the direct LLM call with

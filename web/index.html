@@ -377,16 +377,16 @@
     <div class="section-label">LLM PROVIDER</div>
     <div class="settings-row">
       <select id="providerSelect">
-        <option value="local" selected>LOCAL LLM (OFFLINE)</option>
-        <option value="api">OPENAI-COMPATIBLE API</option>
+        <option value="local">LOCAL LLM (OFFLINE)</option>
+        <option value="api" selected>OPENAI-COMPATIBLE API</option>
         <option value="hermes">HERMES AGENT (LOCAL, AUTONOMOUS)</option>
       </select>
     </div>
     <div class="settings-row" id="apiFields">
-      <input id="baseUrlInput" type="text" placeholder="Base URL" value="https://api.deepseek.com" />
+      <input id="baseUrlInput" type="text" placeholder="Base URL" value="https://api.novita.ai/openai" />
     </div>
     <div class="settings-row" id="apiFields2">
-      <input id="modelInput" type="text" placeholder="Model" value="deepseek-v4-flash" />
+      <input id="modelInput" type="text" placeholder="Model" value="deepseek/deepseek-v4-flash" />
     </div>
     <div class="settings-row" id="apiKeyRow">
       <input
@@ -822,11 +822,9 @@
       const knowledgeUrl = knowledgeUrlInput.value.trim();
       const whisperModel = whisperModelSelect.value;
       const ttsVoice = ttsVoiceSelect.value;
-      if (provider === "api" && !apiKey) {
-        setStatus("error", "NO API KEY", "NO API KEY // OPEN SETTINGS");
-        openSettings();
-        return;
-      }
+      // No client-side "api key required" gate: leaving it blank lets the
+      // server fall back to this host's own API_KEY (.env) for the "api"
+      // provider -- only override here to use a different key/account.
 
       connecting = true;
       providerSelect.disabled = true;

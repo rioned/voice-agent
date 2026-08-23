@@ -74,6 +74,13 @@ ALLOWED_PROVIDERS = {"local", "api", "hermes"}
 PROVIDERS_REQUIRING_API_KEY = {"api"}
 MAX_INSTRUCTIONS_LEN = 4000
 
+# Server-wide defaults, mirroring agent.py -- lets the picker default to the
+# "api" provider without the browser having to supply an api_key when this
+# host's .env already has one (agent.py falls back to its own API_KEY the
+# same way whenever room metadata doesn't carry an explicit llm_api_key).
+DEFAULT_LLM_PROVIDER = os.environ.get("LLM_PROVIDER", "api")
+DEFAULT_API_KEY = os.environ.get("API_KEY", "")
+
 
 def make_token(identity: str, room: str) -> str:
     grants = api.VideoGrants(room_join=True, room=room, can_publish=True, can_subscribe=True)
@@ -129,7 +136,7 @@ class Handler(BaseHTTPRequestHandler):
     def _handle_token(self, params: dict) -> None:
         name = params.get("name") or f"user-{uuid.uuid4().hex[:6]}"
         room = params.get("room") or f"voice-agent-{int(time.time())}"
-        provider = (params.get("provider") or "local").strip().lower()
+        provider = (params.get("provider") or DEFAULT_LLM_PROVIDER).strip().lower()
         api_key = (params.get("api_key") or "").strip()
         model = (params.get("model") or "").strip()
         base_url = (params.get("base_url") or "").strip()
@@ -148,7 +155,7 @@ class Handler(BaseHTTPRequestHandler):
         if provider not in ALLOWED_PROVIDERS:
             self._send_json({"error": f"unknown provider {provider!r}"}, status=400)
             return
-        if provider in PROVIDERS_REQUIRING_API_KEY and not api_key:
+        if provider in PROVIDERS_REQUIRING_API_KEY and not api_key and not DEFAULT_API_KEY:
             self._send_json(
                 {"error": f"provider {provider!r} requires an api_key"}, status=400
             )
