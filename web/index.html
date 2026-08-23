@@ -412,12 +412,15 @@
 
     <div class="section-label">KNOWLEDGE BASE (RAG)</div>
     <div class="settings-row">
-      <input id="knowledgeUrlInput" type="text" placeholder="https://example.com/page-to-learn" />
+      <input id="knowledgeUrlInput" type="text" placeholder="https://example.com" />
+    </div>
+    <div class="settings-row">
+      <input id="crawlDepthInput" type="number" min="0" max="10" step="1" value="10" title="Crawl depth (link-hops from the seed URL, 0-10)" />
     </div>
     <div class="controls" style="margin-top: 0">
-      <button id="fetchKbBtn" type="button">Fetch &amp; Index</button>
+      <button id="fetchKbBtn" type="button">Crawl &amp; Index</button>
     </div>
-    <div class="hint" id="kbStatus">Optional: scrape a page so the agent can answer questions about it.</div>
+    <div class="hint" id="kbStatus">Optional: crawl a whole site (up to 10 link-hops deep) so the agent can answer questions about it.</div>
 
     <div class="section-label">VOICE MODELS</div>
     <div class="settings-row">
@@ -640,6 +643,7 @@
     const personalitySelect = document.getElementById("personalitySelect");
     const instructionsInput = document.getElementById("instructionsInput");
     const knowledgeUrlInput = document.getElementById("knowledgeUrlInput");
+    const crawlDepthInput = document.getElementById("crawlDepthInput");
     const fetchKbBtn = document.getElementById("fetchKbBtn");
     const kbStatus = document.getElementById("kbStatus");
     const whisperModelSelect = document.getElementById("whisperModelSelect");
@@ -725,17 +729,18 @@
         kbStatus.textContent = "Enter a URL first.";
         return;
       }
+      const maxDepth = crawlDepthInput.value.trim() || "10";
       fetchKbBtn.disabled = true;
-      kbStatus.textContent = "Fetching & indexing...";
+      kbStatus.textContent = `Crawling (depth ${maxDepth}) & indexing... this can take a while for a large site.`;
       try {
         const resp = await fetch("/scrape", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ url }),
+          body: JSON.stringify({ url, max_depth: Number(maxDepth) }),
         });
         const data = await resp.json();
         if (!resp.ok) throw new Error(data.error || `request failed (${resp.status})`);
-        kbStatus.textContent = `✓ Indexed ${data.num_chunks} chunk(s) from ${data.url}`;
+        kbStatus.textContent = `✓ Indexed ${data.num_pages} page(s) from ${data.url}`;
       } catch (err) {
         kbStatus.textContent = "Failed: " + err.message;
       } finally {
@@ -808,6 +813,7 @@
       personalitySelect,
       instructionsInput,
       knowledgeUrlInput,
+      crawlDepthInput,
       fetchKbBtn,
       whisperModelSelect,
       ttsVoiceSelect,

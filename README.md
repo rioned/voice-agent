@@ -2,7 +2,8 @@
 
 A self-hosted, offline-capable LiveKit voice agent: browser-based voice UI, faster-whisper
 STT, Piper TTS, a local LLM via llama-server (or any OpenAI-compatible / Hermes Agent CLI
-provider), and a simple web-page RAG feature, all fronted by Caddy over HTTPS.
+provider), and whole-site RAG (crawl4ai deep crawl + LlamaIndex vector retrieval), all
+fronted by Caddy over HTTPS.
 
 ## Not included in this repo
 

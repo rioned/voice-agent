@@ -34,8 +34,17 @@ services:
       # limits. No-op for the LAN/IP self-signed case, but harmless there too.
       - caddy_data:/root/.local/share/caddy
       - caddy_config:/root/.config/caddy
+      # rag.py's local embedding model (HuggingFace, ~130MB) downloads on
+      # first RAG use and is cached here by default -- without this volume
+      # every container recreate would silently re-download it. Note:
+      # LlamaIndex's HuggingFaceEmbedding uses its OWN cache dir
+      # (~/.cache/llama_index), not the standard HF_HOME
+      # (~/.cache/huggingface) -- confirmed by inspecting a running
+      # container; mounting the latter would silently not persist anything.
+      - hf_cache:/root/.cache/llama_index
 
 volumes:
   kb_cache:
   caddy_data:
   caddy_config:
+  hf_cache:

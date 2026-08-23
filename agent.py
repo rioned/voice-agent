@@ -158,7 +158,7 @@ class Assistant(Agent):
     per-session from the web UI's settings panel.
     """
 
-    def __init__(self, *, instructions: str, rag_index: rag.SimpleTfidfIndex | None, kb_url: str | None) -> None:
+    def __init__(self, *, instructions: str, rag_index: rag.LlamaIndexKB | None, kb_url: str | None) -> None:
         super().__init__(instructions=instructions)
         self._rag_index = rag_index
         self._kb_url = kb_url
@@ -206,9 +206,14 @@ async def entrypoint(ctx: JobContext) -> None:
     rag_index = None
     if cfg["kb_id"]:
         kb = rag.load_kb(cfg["kb_id"])
-        if kb and kb.get("chunks"):
-            rag_index = rag.SimpleTfidfIndex(kb["chunks"])
-            logger.info("RAG: loaded %d chunk(s) from %s", len(kb["chunks"]), cfg["kb_url"])
+        if kb:
+            try:
+                rag_index = rag.LlamaIndexKB(cfg["kb_id"])
+                logger.info(
+                    "RAG: loaded index (%d page(s)) for %s", kb.get("num_pages", 0), cfg["kb_url"]
+                )
+            except Exception:
+                logger.exception("RAG: failed to load index for kb_id %s", cfg["kb_id"])
         else:
             logger.warning("RAG: kb_id %s not found in cache", cfg["kb_id"])
 

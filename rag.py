@@ -1,30 +1,49 @@
-"""Minimal, dependency-light web-page RAG: scrape a URL, chunk its text,
-and retrieve the most relevant chunks for a query via TF-IDF cosine
-similarity (pure stdlib + no ML framework -- deliberately simple, since
-this runs on a CPU-only box and just needs to be "good enough").
+"""Production-grade website RAG.
 
-Shared by web_server.py (scraping, on the /scrape and /token endpoints)
+Fetch side: crawl4ai's AsyncWebCrawler does a same-domain, breadth-first
+deep crawl of the *entire* site starting from a seed URL (default up to
+RAG_MAX_DEPTH=10 link-hops deep, bounded by RAG_MAX_PAGES so a large site
+can't run away), rendering each page with a real browser (Playwright/
+Chromium) so JS-driven sites still yield readable content.
+
+Index side: LlamaIndex chunks every crawled page (SentenceSplitter),
+embeds each chunk with a local, offline HuggingFace embedding model (no
+API key / network call needed at query time), and builds a vector index.
+The index is persisted to disk under kb_cache/<kb_id>/ (kb_id = sha1 of
+the seed URL), so reconnecting with the same URL reuses it instead of
+re-crawling the whole site.
+
+Shared by web_server.py (crawl+index, on the /scrape and /token endpoints)
 and agent.py (retrieval, inside Agent.on_user_turn_completed).
-
-Scraped pages are cached to disk under kb_cache/<kb_id>.json, keyed by a
-hash of the URL, so re-connecting with the same URL doesn't re-scrape.
 """
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import ipaddress
 import json
-import math
+import logging
 import os
-import re
 import socket
 import time
-from collections import Counter
-from html.parser import HTMLParser
 from urllib.parse import urlparse
 
+logger = logging.getLogger("rag")
+
 KB_CACHE_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "kb_cache")
-_SKIP_TAGS = {"script", "style", "noscript", "svg", "nav", "footer", "header", "template"}
+
+# All tunable via .env so a deploy can trade crawl thoroughness for time/
+# resource cost without a code change.
+DEFAULT_MAX_DEPTH = int(os.environ.get("RAG_MAX_DEPTH", "10"))
+DEFAULT_MAX_PAGES = int(os.environ.get("RAG_MAX_PAGES", "150"))
+CRAWL_TIMEOUT_S = float(os.environ.get("RAG_CRAWL_TIMEOUT", "900"))
+CHUNK_SIZE = int(os.environ.get("RAG_CHUNK_SIZE", "700"))
+CHUNK_OVERLAP = int(os.environ.get("RAG_CHUNK_OVERLAP", "80"))
+# Small (~130MB), CPU-friendly, offline sentence-embedding model -- keeps
+# retrieval fully local like the rest of this project (no embeddings API
+# call, so it works even when LLM_PROVIDER=local / no internet).
+EMBED_MODEL_NAME = os.environ.get("RAG_EMBED_MODEL", "BAAI/bge-small-en-v1.5")
+MIN_RETRIEVAL_SCORE = float(os.environ.get("RAG_MIN_SCORE", "0.15"))
 
 
 class SsrfBlocked(ValueError):
@@ -34,9 +53,11 @@ class SsrfBlocked(ValueError):
 def _assert_public_host(url: str) -> None:
     """Reject URLs that resolve to loopback/private/link-local/reserved IPs
     (this includes 169.254.169.254, the cloud metadata address on AWS/GCP/
-    Azure/etc) before we let `requests` touch them. Scraping is reachable
-    from the web UI, so without this a user could point it at internal
-    services or the VPS's own metadata endpoint (SSRF)."""
+    Azure/etc) before crawling touches them. Scraping is reachable from the
+    web UI, so without this a user could point it at internal services or
+    the VPS's own metadata endpoint (SSRF). The deep crawl itself is also
+    domain-locked to this same host (see _crawl_site), so no page it
+    discovers can pivot the crawl to a different, unvalidated host."""
     host = urlparse(url).hostname
     if not host:
         raise SsrfBlocked("url has no host")
@@ -57,132 +78,182 @@ def _assert_public_host(url: str) -> None:
             raise SsrfBlocked(f"url resolves to a non-public address ({ip})")
 
 
-class _TextExtractor(HTMLParser):
-    def __init__(self) -> None:
-        super().__init__()
-        self.texts: list[str] = []
-        self._skip_depth = 0
-
-    def handle_starttag(self, tag: str, attrs) -> None:
-        if tag in _SKIP_TAGS:
-            self._skip_depth += 1
-
-    def handle_endtag(self, tag: str) -> None:
-        if tag in _SKIP_TAGS and self._skip_depth > 0:
-            self._skip_depth -= 1
-
-    def handle_data(self, data: str) -> None:
-        if self._skip_depth:
-            return
-        t = data.strip()
-        if t:
-            self.texts.append(t)
-
-
-def extract_text(html: str) -> str:
-    parser = _TextExtractor()
-    parser.feed(html)
-    return "\n".join(parser.texts)
-
-
-def chunk_text(text: str, chunk_size: int = 700, overlap: int = 80, max_chunks: int = 80) -> list[str]:
-    text = re.sub(r"\n{2,}", "\n\n", text)
-    text = re.sub(r"[ \t]{2,}", " ", text)
-    chunks = []
-    i, n = 0, len(text)
-    while i < n and len(chunks) < max_chunks:
-        chunk = text[i : i + chunk_size].strip()
-        if len(chunk) > 40:
-            chunks.append(chunk)
-        i += chunk_size - overlap
-    return chunks
-
-
 def kb_id_for(url: str) -> str:
     return hashlib.sha1(url.encode("utf-8")).hexdigest()[:16]
 
 
-def _kb_path(kb_id: str) -> str:
-    return os.path.join(KB_CACHE_DIR, f"{kb_id}.json")
+def _kb_dir(kb_id: str) -> str:
+    return os.path.join(KB_CACHE_DIR, kb_id)
 
 
-def scrape_url(url: str, force: bool = False) -> dict:
-    """Fetch + chunk a URL's text content, caching the result to disk."""
-    import requests
+def _meta_path(kb_id: str) -> str:
+    return os.path.join(_kb_dir(kb_id), "kb_meta.json")
 
+
+_embed_model = None
+
+
+def _get_embed_model():
+    """Lazily construct (and cache) the local embedding model -- loading it
+    is a real cost (model weights from disk/HF cache), so do it once per
+    process, not once per request."""
+    global _embed_model
+    if _embed_model is None:
+        from llama_index.embeddings.huggingface import HuggingFaceEmbedding
+
+        logger.info("RAG: loading embedding model %s", EMBED_MODEL_NAME)
+        _embed_model = HuggingFaceEmbedding(model_name=EMBED_MODEL_NAME)
+    return _embed_model
+
+
+def _extract_page_text(result) -> str:
+    """crawl4ai's CrawlResult.markdown is a MarkdownGenerationResult object
+    on current versions (.raw_markdown) but a plain string on some older
+    ones -- handle both rather than assuming."""
+    md = getattr(result, "markdown", None)
+    text = getattr(md, "raw_markdown", None)
+    if text is None:
+        text = md if isinstance(md, str) else ""
+    return (text or "").strip()
+
+
+async def _crawl_site(url: str, max_depth: int, max_pages: int) -> list[dict]:
+    """BFS-crawl `url` and every same-domain page reachable within
+    `max_depth` hops, up to `max_pages` total, using a real browser so
+    JS-rendered sites are captured too. Returns [{"url", "text"}, ...]."""
+    from crawl4ai import AsyncWebCrawler, CrawlerRunConfig
+    from crawl4ai.deep_crawling import BFSDeepCrawlStrategy
+    from crawl4ai.deep_crawling.filters import DomainFilter, FilterChain
+
+    domain = urlparse(url).hostname
+    strategy = BFSDeepCrawlStrategy(
+        max_depth=max_depth,
+        max_pages=max_pages,
+        include_external=False,
+        filter_chain=FilterChain([DomainFilter(allowed_domains=[domain])]),
+    )
+    config = CrawlerRunConfig(
+        deep_crawl_strategy=strategy,
+        word_count_threshold=20,
+        excluded_tags=["nav", "footer", "header", "script", "style", "noscript"],
+        exclude_external_links=True,
+        verbose=False,
+    )
+
+    pages: list[dict] = []
+    seen_urls: set[str] = set()
+    async with AsyncWebCrawler() as crawler:
+        results = await crawler.arun(url, config=config)
+        for result in results:
+            if not getattr(result, "success", False):
+                logger.warning(
+                    "RAG crawl: skipping %s (%s)",
+                    getattr(result, "url", "?"),
+                    getattr(result, "error_message", "unknown error"),
+                )
+                continue
+            # The deep-crawl strategy can revisit a URL reached via more than
+            # one link path (e.g. the seed page linked from its own nav) --
+            # dedupe so it isn't embedded/indexed twice.
+            if result.url in seen_urls:
+                continue
+            seen_urls.add(result.url)
+            text = _extract_page_text(result)
+            if len(text) < 40:
+                continue
+            pages.append({"url": result.url, "text": text})
+    return pages
+
+
+def build_knowledge_base(
+    url: str,
+    max_depth: int = DEFAULT_MAX_DEPTH,
+    max_pages: int = DEFAULT_MAX_PAGES,
+    force: bool = False,
+) -> dict:
+    """Crawl an entire site (BFS, same-domain, up to `max_depth` hops /
+    `max_pages` pages) and build a persisted LlamaIndex vector index over
+    its content. Cached to disk under kb_cache/<kb_id>/ keyed by the seed
+    URL, so reconnecting with the same URL reuses the existing index
+    instead of re-crawling the whole site."""
     kb_id = kb_id_for(url)
-    path = _kb_path(kb_id)
-    if not force and os.path.isfile(path):
-        with open(path) as f:
+    if not force and os.path.isfile(_meta_path(kb_id)):
+        with open(_meta_path(kb_id)) as f:
             return json.load(f)
 
     _assert_public_host(url)
-    resp = requests.get(
-        url,
-        timeout=15,
-        headers={"User-Agent": "Mozilla/5.0 (voice-agent-rag/1.0)"},
-        # No redirects: a redirect target isn't re-validated by
-        # _assert_public_host, so following one would reopen the SSRF hole
-        # this function exists to close.
-        allow_redirects=False,
-    )
-    if resp.is_redirect or resp.is_permanent_redirect:
-        raise SsrfBlocked("url redirects elsewhere; scrape the final URL directly instead")
-    resp.raise_for_status()
-    text = extract_text(resp.text)
-    chunks = chunk_text(text)
-    if not chunks:
-        raise ValueError("no readable text content found at that URL")
+    max_depth = max(0, min(max_depth, DEFAULT_MAX_DEPTH))
 
-    data = {"url": url, "kb_id": kb_id, "chunks": chunks, "scraped_at": time.time()}
-    os.makedirs(KB_CACHE_DIR, exist_ok=True)
-    with open(path, "w") as f:
+    try:
+        pages = asyncio.run(
+            asyncio.wait_for(_crawl_site(url, max_depth, max_pages), timeout=CRAWL_TIMEOUT_S)
+        )
+    except asyncio.TimeoutError as e:
+        raise ValueError(
+            f"crawl exceeded {CRAWL_TIMEOUT_S:.0f}s budget -- site may be too large; "
+            "try a smaller max_depth"
+        ) from e
+    if not pages:
+        raise ValueError("no readable text content found while crawling that site")
+
+    from llama_index.core import Document, Settings, VectorStoreIndex
+    from llama_index.core.node_parser import SentenceSplitter
+
+    Settings.embed_model = _get_embed_model()
+    Settings.node_parser = SentenceSplitter(chunk_size=CHUNK_SIZE, chunk_overlap=CHUNK_OVERLAP)
+
+    documents = [Document(text=p["text"], metadata={"source_url": p["url"]}) for p in pages]
+    index = VectorStoreIndex.from_documents(documents, show_progress=False)
+
+    kb_dir = _kb_dir(kb_id)
+    os.makedirs(kb_dir, exist_ok=True)
+    index.storage_context.persist(persist_dir=kb_dir)
+
+    data = {
+        "url": url,
+        "kb_id": kb_id,
+        "num_pages": len(pages),
+        "pages": [p["url"] for p in pages],
+        "max_depth": max_depth,
+        "scraped_at": time.time(),
+    }
+    with open(_meta_path(kb_id), "w") as f:
         json.dump(data, f)
+    logger.info("RAG: indexed %d page(s) from %s (kb_id=%s)", len(pages), url, kb_id)
     return data
 
 
 def load_kb(kb_id: str) -> dict | None:
-    path = _kb_path(kb_id)
-    if not os.path.isfile(path):
+    """Metadata only (url, page count/list) -- use LlamaIndexKB(kb_id) to
+    actually load the vector index for retrieval."""
+    if not os.path.isfile(_meta_path(kb_id)):
         return None
-    with open(path) as f:
+    with open(_meta_path(kb_id)) as f:
         return json.load(f)
 
 
-def _tokenize(text: str) -> list[str]:
-    return re.findall(r"[a-z0-9]+", text.lower())
+class LlamaIndexKB:
+    """Loads a persisted LlamaIndex vector index for a kb_id and retrieves
+    the top-k most relevant, source-attributed chunks for a query."""
 
+    def __init__(self, kb_id: str) -> None:
+        from llama_index.core import Settings, StorageContext, load_index_from_storage
 
-class SimpleTfidfIndex:
-    """TF-IDF + cosine similarity over a small set of text chunks."""
+        Settings.embed_model = _get_embed_model()
+        storage_context = StorageContext.from_defaults(persist_dir=_kb_dir(kb_id))
+        self._index = load_index_from_storage(storage_context)
 
-    def __init__(self, chunks: list[str]) -> None:
-        self.chunks = chunks
-        doc_tokens = [_tokenize(c) for c in chunks]
-        n = len(chunks)
-        df: Counter[str] = Counter()
-        for toks in doc_tokens:
-            for t in set(toks):
-                df[t] += 1
-        self._idf = {t: math.log((n + 1) / (c + 1)) + 1 for t, c in df.items()}
-        self._doc_vecs = [self._vectorize(toks) for toks in doc_tokens]
-
-    def _vectorize(self, tokens: list[str]) -> dict[str, float]:
-        if not tokens:
-            return {}
-        tf = Counter(tokens)
-        vec = {t: (cnt / len(tokens)) * self._idf.get(t, 0.0) for t, cnt in tf.items()}
-        norm = math.sqrt(sum(v * v for v in vec.values())) or 1.0
-        return {t: v / norm for t, v in vec.items()}
-
-    def query(self, text: str, k: int = 3, min_score: float = 0.05) -> list[str]:
-        q_vec = self._vectorize(_tokenize(text))
-        if not q_vec:
+    def query(self, text: str, k: int = 3, min_score: float = MIN_RETRIEVAL_SCORE) -> list[str]:
+        if not text.strip():
             return []
-        scored = []
-        for i, dvec in enumerate(self._doc_vecs):
-            score = sum(q_vec.get(t, 0.0) * w for t, w in dvec.items())
-            if score >= min_score:
-                scored.append((score, i))
-        scored.sort(reverse=True)
-        return [self.chunks[i] for _, i in scored[:k]]
+        retriever = self._index.as_retriever(similarity_top_k=k)
+        nodes = retriever.retrieve(text)
+        out = []
+        for node in nodes:
+            score = node.score if node.score is not None else 1.0
+            if score < min_score:
+                continue
+            src = node.node.metadata.get("source_url", "")
+            content = node.node.get_content().strip()
+            out.append(f"[source: {src}]\n{content}" if src else content)
+        return out

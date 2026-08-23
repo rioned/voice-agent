@@ -1,0 +1,14 @@
+# Production RAG stack (rag.py): crawl4ai (whole-site deep crawl) +
+# LlamaIndex (chunking/embedding/vector retrieval) with a local, offline
+# HuggingFace embedding model. Pinned to the versions this was built and
+# tested against (see test_rag.py).
+#
+# Installed via a SEPARATE `pip install` pass, after requirements.txt and
+# the CPU-only torch wheel are already in place (see Dockerfile) -- doing
+# it in one combined resolve makes pip pick an old sentence-transformers
+# that caps numpy<2.0, conflicting with this project's numpy==2.5.2.
+# Resolving these against an already-installed numpy instead makes pip
+# pick a sentence-transformers version that actually supports it.
+crawl4ai==0.9.2
+llama-index-core==0.14.24
+llama-index-embeddings-huggingface==0.7.0

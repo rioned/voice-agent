@@ -12,8 +12,9 @@ Serves the static frontend (./web/) and two endpoints:
                 (as JSON) before the token is issued, and agent.py reads
                 it back once it joins the room.
 
-  POST /scrape  fetches+chunks a URL's text content (via rag.py) and
-                caches it to disk, so the settings UI can show "N chunks
+  POST /scrape  crawls a whole site from a seed URL (via rag.py -- crawl4ai
+                deep crawl + LlamaIndex vector index) and persists the
+                index to disk, so the settings UI can show "N pages
                 indexed" before the user even connects.
 
 stdlib-only except for `requests` (already used elsewhere) and the
@@ -115,21 +116,30 @@ class Handler(BaseHTTPRequestHandler):
     def _handle_scrape(self, params: dict) -> None:
         url = (params.get("url") or "").strip()
         force = bool(params.get("force"))
+        try:
+            max_depth = int(params.get("max_depth") or rag.DEFAULT_MAX_DEPTH)
+        except (TypeError, ValueError):
+            self._send_json({"error": "max_depth must be an integer"}, status=400)
+            return
         if not url.startswith(("http://", "https://")):
             self._send_json({"error": "url must start with http:// or https://"}, status=400)
             return
-        try:
-            data = rag.scrape_url(url, force=force)
-        except Exception as e:  # noqa: BLE001
-            self._send_json({"error": f"failed to fetch/parse url: {e}"}, status=502)
+        if not 0 <= max_depth <= rag.DEFAULT_MAX_DEPTH:
+            self._send_json(
+                {"error": f"max_depth must be between 0 and {rag.DEFAULT_MAX_DEPTH}"}, status=400
+            )
             return
-        chunks = data["chunks"]
+        try:
+            data = rag.build_knowledge_base(url, max_depth=max_depth, force=force)
+        except Exception as e:  # noqa: BLE001
+            self._send_json({"error": f"failed to crawl/index site: {e}"}, status=502)
+            return
         self._send_json(
             {
                 "kb_id": data["kb_id"],
                 "url": data["url"],
-                "num_chunks": len(chunks),
-                "preview": chunks[0][:220] if chunks else "",
+                "num_pages": data["num_pages"],
+                "pages": data["pages"][:10],
             }
         )
 
@@ -185,7 +195,7 @@ class Handler(BaseHTTPRequestHandler):
 
         if knowledge_url:
             try:
-                kb = rag.scrape_url(knowledge_url)  # cached if already scraped
+                kb = rag.build_knowledge_base(knowledge_url)  # cached if already crawled+indexed
             except Exception as e:  # noqa: BLE001
                 self._send_json(
                     {"error": f"failed to prepare knowledge base: {e}"}, status=502
