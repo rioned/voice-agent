@@ -1,0 +1,46 @@
+# Umvikana as containers. Linux only — LiveKit's WebRTC audio (UDP/TCP on the
+# machine's real address) is simplest and most reliable with host networking,
+# which also lets the container reach a local YourTTS service started on the
+# host at 127.0.0.1:8765.
+#
+#   cp .env.example .env      # then put your OPENROUTER_API_KEY in it
+#   docker compose up -d --build
+#   https://<this machine's address>:8600
+#
+# What is mounted (the image itself carries no secrets):
+#   ./.env        the keys; run.sh adds LIVEKIT_API_KEY/SECRET on first start
+#   ./var         logs, messages.jsonl, the generated livekit.yaml
+#   ./certs       TLS material, so devices keep trusting after redeploys
+#   the Whisper checkpoint, read-only, at /models/asr
+services:
+  umvikana:
+    build: .
+    image: umvikana-relay
+    container_name: umvikana
+    network_mode: host
+    init: true
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      # lan (HTTPS to every device on the network) | local | proxy.
+      RUN_MODE: ${RUN_MODE:-lan}
+      # Paths inside the container; ASR_MODEL defaults under this root.
+      ASR_PROJECT: ${ASR_PROJECT:-/models/asr}
+      # The local YourTTS service has its own venv on the host and cannot run
+      # inside this container: keep it on the host (reachable at 127.0.0.1 over
+      # host networking) and leave autostart off here.
+      TTS_LOCAL_AUTOSTART: ${TTS_LOCAL_AUTOSTART:-0}
+      TTS_LOCAL_URL: ${TTS_LOCAL_URL:-http://127.0.0.1:8765}
+    volumes:
+      - ./.env:/app/.env
+      - ./var:/app/var
+      - ./certs:/app/certs
+      # Point ASR_HOST_DIR at the webapp dir holding models/whisper-small-rw-int8.
+      - ${ASR_HOST_DIR:-/home/kali/Whisper-Small-Kinyarwanda/webapp}:/models/asr:ro
+    healthcheck:
+      # lan mode serves HTTPS; local and proxy modes serve plain HTTP.
+      test: ["CMD-SHELL", "curl -fsk https://127.0.0.1:${PORT:-8600}/api/health || curl -fs http://127.0.0.1:${PORT:-8600}/api/health"]
+      interval: 30s
+      timeout: 5s
+      start_period: 90s
+      retries: 5

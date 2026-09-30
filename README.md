@@ -42,6 +42,27 @@ start it also generates private LiveKit API credentials into `.env`.
 Without a browser: `.venv/bin/python agent.py console` talks to the agent through
 this terminal's microphone and speakers.
 
+### As Docker instead
+
+With Docker on Linux, one container runs the same three processes, on the host
+network (WebRTC audio needs the machine's real interfaces). The image carries
+no secrets — `.env`, `certs/`, `var/` and the Whisper checkpoint are mounted in
+by `docker-compose.yml`:
+
+```sh
+cp .env.example .env    # once; put OPENROUTER_API_KEY in it
+docker compose up -d --build
+docker compose logs -f          # or: var/agent.log, var/livekit.log
+```
+
+It serves the same HTTPS page on port 8600 and reuses the `certs/` and `var/`
+directories, so devices already set up keep working. The local YourTTS service
+stays on the host (its venv cannot run inside the container): with host
+networking the container reaches it at `http://127.0.0.1:8765`; set
+`TTS_PROVIDER=gemini` if you do not run it. Point `ASR_HOST_DIR` in the
+environment at the Whisper webapp dir if it is not at
+`/home/kali/Whisper-Small-Kinyarwanda/webapp`. `docker compose down` stops it.
+
 ## How a turn flows
 
 ```

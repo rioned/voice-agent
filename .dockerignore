@@ -1,0 +1,14 @@
+# Secrets and machine-local material never enter the image; they are mounted
+# at runtime by docker-compose.yml instead.
+.env
+certs/
+var/
+.venv/
+.git/
+.claude/
+.pytest_cache/
+__pycache__/
+*.pyc
+*.log
+*.wav
+*.png
