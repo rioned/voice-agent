@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="rw">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#070a10">
+  <meta name="description" content="Umvikana: umukozi wa serivisi z'abakiriya uvuga Ikinyarwanda, mu kiganiro cy'ijwi nyacyo.">
+  <title>Umvikana — umukozi uvuga Ikinyarwanda</title>
+  <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/style.css">
+  <script type="module" src="/static/app.mjs"></script>
+</head>
+<body data-phase="idle">
+<a class="skip-link" href="#turns">Jya ku kiganiro</a>
+
+<header class="masthead">
+  <div class="brand">
+    <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>
+    <span class="brand-name">umvikana<span class="dot">.</span></span>
+  </div>
+  <p class="tagline">Umukozi wa serivisi uvuga Ikinyarwanda</p>
+  <div class="masthead-right">
+    <span class="engine" id="engine-ears" title="Whisper-Small-Kinyarwanda, kuri iyi mashini"><span class="status-dot"></span><span class="engine-name">Amatwi</span><span class="engine-state">…</span></span>
+    <span class="engine" id="engine-brain" title="openai/gpt-6-luna"><span class="status-dot"></span><span class="engine-name">Ubwenge</span><span class="engine-state">…</span></span>
+    <span class="engine" id="engine-voice" title="google/gemini-3.8-flash-lite-tts"><span class="status-dot"></span><span class="engine-name">Ijwi</span><span class="engine-state">…</span></span>
+    <button class="icon-button" id="settings-open" aria-label="Igenamiterere" title="Igenamiterere">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 17h16M9 4v6m6 4v6"/></svg>
+    </button>
+  </div>
+</header>
+
+<main class="shell">
+  <section class="console" aria-labelledby="console-heading">
+    <h1 id="console-heading">Vugana nange.<br><span>Mu Kinyarwanda.</span></h1>
+    <p class="lede">Umvikana arakumva, agatekereza, akagusubiza mu ijwi rifite amarangamutima — nk'umukozi nyawe wa serivisi.</p>
+
+    <ol class="steps">
+      <li><b>1</b> Kanda utangire</li>
+      <li><b>2</b> Vuga, uceceke gato</li>
+      <li><b>3</b> Arakusubiza</li>
+    </ol>
+
+    <!-- The 3D stage: driven by live audio, not by a timeline. -->
+    <div class="stage">
+      <canvas id="scene" aria-hidden="true"></canvas>
+      <div class="scene-fallback" id="scene-fallback" aria-hidden="true" hidden><i></i><i></i><i></i></div>
+    </div>
+
+    <div class="phase" id="phase"><span class="phase-pulse" aria-hidden="true"></span><span id="phase-label" role="status">Ntibiratangira</span></div>
+
+    <div class="levels">
+      <div class="level-row"><span>WOWE</span><div class="bar"><i id="level-in"></i></div></div>
+      <div class="level-row"><span>UMVIKANA</span><div class="bar out"><i id="level-out"></i></div></div>
+    </div>
+
+    <button id="run" class="run-button" disabled>
+      <span class="run-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M6 10v2a6 6 0 0 0 12 0v-2M12 18v3m-3 0h6"/></svg>
+      </span>
+      <span id="run-label">Tangira ikiganiro</span>
+      <span class="run-timer"><time id="timer">00:00</time></span>
+    </button>
+    <p class="hint" id="hint">Mikoro yawe ifungurwa ari uko ukanze «Tangira».</p>
+
+    <div class="chips">
+      <span class="chip" id="emotion-chip" title="Uko Umvikana ari kuvuga ubu">Amarangamutima: —</span>
+      <button class="chip" id="mute-chip" type="button" data-on="true" aria-pressed="true">Mikoro irafunguye</button>
+    </div>
+  </section>
+
+  <section class="conversation" id="turns" aria-labelledby="turns-heading" tabindex="-1">
+    <div class="conversation-header">
+      <div>
+        <h2 id="turns-heading">Ikiganiro</h2>
+        <p class="sub">Ibisubizo bya Umvikana</p>
+      </div>
+      <span class="live-badge" id="live-badge">GUHAGARARA</span>
+    </div>
+
+    <div class="toolbar">
+      <div class="stat"><b id="stat-turns-value">0</b><span>ibisubizo</span></div>
+      <div class="stat"><b id="stat-latency-value">—</b><span>igihe cyo gusubiza</span></div>
+      <div class="toolbar-actions">
+        <button id="copy" class="text-button" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M15 8V4H4v11h4"/></svg><span>Koporora</span></button>
+        <button id="clear" class="icon-button" aria-label="Siba ikiganiro" title="Siba ikiganiro" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7"/></svg></button>
+      </div>
+    </div>
+
+    <div class="notice" id="notice" role="alert" hidden><span id="notice-text"></span><button id="retry" class="text-button" hidden>Ongera ugerageze</button></div>
+
+    <div class="turns-body">
+      <div class="empty" id="empty">
+        <div class="empty-orb" aria-hidden="true"></div>
+        <h3>Nta kiganiro kiratangira.</h3>
+        <p>Kanda «Tangira ikiganiro». Umvikana azabanza akuramutse.</p>
+        <span class="empty-note">Koresha ekuteri niba bishoboka; ijwi rye ntirigasubire muri mikoro.</span>
+      </div>
+      <ol id="turn-list" lang="rw" aria-label="Ikiganiro"></ol>
+    </div>
+
+    <div class="conversation-footer">
+      <p><span class="draft-mark" aria-hidden="true"></span>Imashini zishobora kwibeshya. Genzura ibintu by'ingenzi.</p>
+      <label class="volume"><span>Ijwi</span><input type="range" id="volume" min="0" max="100" value="100" aria-label="Ingano y'ijwi"></label>
+    </div>
+  </section>
+</main>
+
+<footer class="page-footer">
+  <span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 4 6v6c0 5 8 9 8 9s8-4 8-9V6zM9 12l2 2 4-4"/></svg>Amatwi akorera kuri iyi mashini. Hitamo ijwi rya Gemini cyangwa irya local.</span>
+  <span id="models-line">Ikiganiro kibikwa muri iyi paji gusa.</span>
+</footer>
+
+<div id="announcement" class="sr-only" aria-live="polite" aria-atomic="true"></div>
+
+<dialog id="settings" aria-labelledby="settings-title">
+  <div class="dialog-top"><h2 id="settings-title">Igenamiterere</h2><button class="icon-button" data-close aria-label="Funga">×</button></div>
+
+  <label for="microphone">Mikoro</label>
+  <select id="microphone"><option value="">Iyisanzwe</option></select>
+  <p class="field-help">Amazina ya mikoro agaragara umaze kwemera kuyikoresha rimwe.</p>
+
+  <label for="tts-provider">Moteri y'ijwi</label>
+  <select id="tts-provider">
+    <option value="gemini">Gemini — kuri interineti</option>
+    <option value="local">Ijwi ryo kuri iyi mashini</option>
+  </select>
+  <p class="field-help">Hitamo Gemini cyangwa YourTTS ikorera hano. Bihinduka ku kiganiro gikurikira.</p>
+
+  <label for="tts-voice">Ijwi ry'umuvugizi</label>
+  <select id="tts-voice"><option value="Elio">Elio</option></select>
+  <p class="field-help" id="tts-voice-help">Amajwi ya Gemini.</p>
+
+  <label class="switch"><input type="checkbox" id="noise" checked><span>Kugabanya urusaku n'isubirajwi (echo)</span></label>
+  <p class="field-help">Bigira akamaro iyo udakoresha ekuteri. Bihinduka ku kiganiro gikurikira.</p>
+
+  <label class="switch"><input type="checkbox" id="motion" checked><span>Igishushanyo kinyeganyega (3D)</span></label>
+
+  <button class="run-button compact" data-close>Ni byiza</button>
+</dialog>
+
+<noscript><div class="noscript">JavaScript irakenewe kugira ngo mikoro n'ijwi bikore.</div></noscript>
+</body>
+</html>

@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#070a10">
+  <meta name="description" content="Set up a phone or laptop to use the Umvikana Kinyarwanda voice agent over the local network.">
+  <title>Umvikana — set up this device</title>
+  <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/style.css">
+  <script type="module" src="/static/setup.mjs"></script>
+</head>
+<body data-phase="idle" class="setup-page">
+<header class="masthead">
+  <a class="brand" href="/">
+    <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>
+    <span class="brand-name">umvikana<span class="dot">.</span></span>
+  </a>
+  <p class="tagline">Set up this device</p>
+</header>
+
+<main class="setup">
+  <section class="console">
+    <h1>Use it from this device.</h1>
+    <p class="lede">Two steps, once per device. After that the agent works like any other page on this network.</p>
+
+    <div class="address-card">
+      <span class="address-label">THIS RELAY</span>
+      <b id="address">…</b>
+      <button class="text-button" id="copy-address" type="button">Copy</button>
+    </div>
+
+    <div class="ready-check" id="ready">
+      <span class="ready-dot" aria-hidden="true"></span>
+      <div>
+        <b id="ready-title">Checking this device…</b>
+        <p id="ready-detail">Looking at how this page was loaded.</p>
+      </div>
+      <button class="text-button" id="test-mic" type="button" hidden>Test microphone</button>
+    </div>
+
+    <details class="why">
+      <summary>Why a certificate is needed</summary>
+      <p>Browsers only allow microphone access on a page they consider secure.
+      <code>127.0.0.1</code> counts as secure automatically; an address like
+      <code>192.168.0.10</code> does not. So reaching this agent from another
+      device means HTTPS, and HTTPS means a certificate that the device trusts.
+      This machine issues its own, which is why it has to be installed once.
+      Nothing is sent anywhere: the certificate was created on this machine and
+      only covers it.</p>
+    </details>
+  </section>
+
+  <section class="console">
+    <div class="step-head"><span class="step-number">1</span><h2>Install the certificate</h2></div>
+    <p class="lede">Download it, then trust it. The browser will keep warning you until this is done.</p>
+    <a class="run-button compact" id="download-ca" href="/api/ca.crt" download>
+      <span class="run-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3v12m-4-4 4 4 4-4M5 16v4h14v-4"/></svg></span>
+      <span>Download the certificate</span>
+    </a>
+
+    <details class="platform">
+      <summary>Android</summary>
+      <ol>
+        <li>Tap the download above and keep the <code>.crt</code> file.</li>
+        <li>Open <b>Settings → Security &amp; privacy → More security settings → Encryption &amp; credentials → Install a certificate → CA certificate</b>, then accept the warning and pick the downloaded file. (The exact path varies by phone; searching settings for <b>CA certificate</b> finds it.)</li>
+        <li>Android shows "network may be monitored" for any user-installed CA. That is expected here: the CA is this machine's, and it only vouches for this machine.</li>
+      </ol>
+    </details>
+    <details class="platform">
+      <summary>iPhone or iPad</summary>
+      <ol>
+        <li>Tap the download above and allow the profile when Safari asks.</li>
+        <li>Open <b>Settings → General → VPN &amp; Device Management</b> and install the downloaded profile.</li>
+        <li>Then — this step is easy to miss — open <b>Settings → General → About → Certificate Trust Settings</b> and switch this certificate on.</li>
+      </ol>
+    </details>
+    <details class="platform">
+      <summary>Windows</summary>
+      <ol>
+        <li>Download the file, then double-click it and choose <b>Install Certificate</b>.</li>
+        <li>Pick <b>Current User</b>, then <b>Place all certificates in the following store</b> → <b>Trusted Root Certification Authorities</b>.</li>
+      </ol>
+    </details>
+    <details class="platform">
+      <summary>macOS</summary>
+      <ol>
+        <li>Download the file and open it in <b>Keychain Access</b> (login keychain).</li>
+        <li>Find it, open it, expand <b>Trust</b>, and set <b>Secure Sockets Layer (SSL)</b> to <b>Always Trust</b>.</li>
+      </ol>
+    </details>
+    <details class="platform">
+      <summary>Linux, or Firefox on any system</summary>
+      <ol>
+        <li>Firefox keeps its own trust store: <b>Settings → Privacy &amp; Security → Certificates → View Certificates → Authorities → Import</b>, then tick <b>Trust this CA to identify websites</b>.</li>
+        <li>Chrome on Linux uses the system store: <code>sudo cp umvikana-lan-ca.crt /usr/local/share/ca-certificates/ &amp;&amp; sudo update-ca-certificates</code></li>
+      </ol>
+    </details>
+  </section>
+
+  <section class="console">
+    <div class="step-head"><span class="step-number">2</span><h2>Open Umvikana</h2></div>
+    <p class="lede">Reload this page first. If the browser no longer warns about the connection, the certificate is trusted and the microphone will work.</p>
+    <a class="run-button" href="/">
+      <span class="run-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M6 10v2a6 6 0 0 0 12 0v-2M12 18v3m-3 0h6"/></svg></span>
+      <span>Start speaking Kinyarwanda</span>
+      <span class="run-timer">→</span>
+    </a>
+    <p class="hint" id="passcode-note" hidden>This agent asks for a passcode. Use the full address you were given, including its <code>?key=…</code> part — once per device.</p>
+    <p class="hint">Both models run on the host machine, so several devices share one CPU. Turns queue up rather than running at once.</p>
+  </section>
+</main>
+
+<footer class="page-footer">
+  <span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 4 6v6c0 5 8 9 8 9s8-4 8-9V6zM9 12l2 2 4-4"/></svg>Audio is processed on the host machine and never written to disk.</span>
+  <span><a href="/">Back to Umvikana</a></span>
+</footer>
+<div id="announcement" class="sr-only" aria-live="polite" aria-atomic="true"></div>
+</body>
+</html>

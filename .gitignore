@@ -1,20 +1,16 @@
-# Secrets -- never commit
+# Secrets: the OpenRouter key and the LiveKit API secret.
 .env
 
-# Python virtualenv, reconstructable via requirements.txt
-venv/
+# The virtualenv.
+.venv/
+
+# Private keys and certificates: generated per machine, never shared.
+certs/
+
+# Logs, the generated LiveKit config, saved caller messages, test artifacts.
+var/
+
 __pycache__/
 *.pyc
-
-# Runtime data / caches -- regenerated on start, not source
-kb_cache/
-*.log
-
-# Large model weights + third-party redistributed binaries -- not source,
-# and models/*.gguf and models/whisper/*/model.bin exceed GitHub's 100MB
-# file limit. See README.md for how to obtain them.
-models/
-piper/
-
-# Sample audio output from manual testing
-*.wav
+.pytest_cache/
+.claude/
